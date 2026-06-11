@@ -7,7 +7,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 export const extractTextFromPage = async (
   page: pdfjsLib.PDFPageProxy
 ): Promise<string> => {
-  const textContent = await page.getTextContent();
+  const textContent = await page.getTextContent({ includeMarkedContent: true } as any);
 
   const items = textContent.items as any[];
 
@@ -43,6 +43,78 @@ export const extractTextFromPage = async (
   }
 
   return allText.trim();
+};
+
+// Attempts to detect Royal Mail service class from label pages where the service
+// text is rendered via a custom font that getTextContent() cannot decode.
+// Inspects the operator list for ShowText commands with large font sizes near
+// the top of the page, then maps glyph unicode values to known service strings.
+export const extractServiceFromOperatorList = async (
+  page: pdfjsLib.PDFPageProxy
+): Promise<string | null> => {
+  try {
+    const opList = await page.getOperatorList();
+    const OPS = pdfjsLib.OPS;
+
+    let currentFontSize = 0;
+    const candidates: string[] = [];
+
+    for (let idx = 0; idx < opList.fnArray.length; idx++) {
+      const fn = opList.fnArray[idx];
+      const args = opList.argsArray[idx];
+
+      if (fn === OPS.setFont) {
+        currentFontSize = typeof args[1] === 'number' ? args[1] : 0;
+      } else if (
+        fn === OPS.showText ||
+        fn === OPS.showSpacedText ||
+        fn === OPS.nextLineShowText ||
+        fn === OPS.nextLineSetSpacingShowText
+      ) {
+        // Only collect text rendered at a large font size (service class heading)
+        if (currentFontSize >= 18) {
+          const glyphs: any[] = fn === OPS.showSpacedText ? args[0] : args[0];
+          let str = '';
+          if (Array.isArray(glyphs)) {
+            for (const glyph of glyphs) {
+              if (glyph && typeof glyph === 'object' && glyph.unicode) {
+                str += glyph.unicode;
+              } else if (typeof glyph === 'string') {
+                str += glyph;
+              }
+            }
+          } else if (typeof glyphs === 'string') {
+            str = glyphs;
+          }
+          if (str.trim().length > 0) {
+            candidates.push(str.trim());
+          }
+        }
+      }
+    }
+
+    if (candidates.length === 0) return null;
+
+    const combined = candidates.join(' ');
+    console.log('Operator list large-font text:', combined);
+
+    const serviceMap: Array<[RegExp, string]> = [
+      [/1st\s*class/i, '1st Class'],
+      [/2nd\s*class/i, '2nd Class'],
+      [/tracked\s*24/i, 'Tracked 24'],
+      [/tracked\s*48/i, 'Tracked 48'],
+      [/special\s*delivery/i, 'Special Delivery'],
+      [/signed\s*for/i, 'Signed For'],
+    ];
+
+    for (const [pattern, service] of serviceMap) {
+      if (pattern.test(combined)) return service;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 };
 
 export const isPackingSlip = (text: string): boolean => {
@@ -266,7 +338,14 @@ export const analyzePDF = async (
         allPages.push({ pageNumber: i, isPackingSlip: true, orderNumber, customerName, postcode, service: null });
       } else {
         const customerName = extractCustomerNameFromShippingLabel(text);
-        const service = extractShippingService(text);
+        let service = extractShippingService(text);
+
+        // Text extraction often misses service class on Royal Mail OBA labels because
+        // the heading uses a custom/embedded font. Fall back to operator-list inspection.
+        if (!service) {
+          service = await extractServiceFromOperatorList(page);
+        }
+
         console.log(`Page ${i}: Shipping label, customer: ${customerName}, postcode: ${postcode}, service: ${service}`);
         allPages.push({ pageNumber: i, isPackingSlip: false, orderNumber: null, customerName, postcode, service });
       }
