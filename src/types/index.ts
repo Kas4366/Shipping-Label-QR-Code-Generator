@@ -51,4 +51,16 @@ export interface AnalysisResult {
   nonStandardServiceLabels: NonStandardServiceLabel[];
   totalPackingSlipsDetected: number;
   totalShippingLabelsDetected: number;
+  duplicateLabels: DuplicateDetectionResult;
+}
+
+export interface DuplicateLabelGroup {
+  customerName: string;
+  postcode: string;
+  pageNumbers: number[];
+}
+
+export interface DuplicateDetectionResult {
+  groups: DuplicateLabelGroup[];
+  totalDuplicatePages: number;
 }

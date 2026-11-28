@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { PackingSlip, ShippingLabel, PackingSlipGroup, ProcessedOrder, AnalysisResult, NonStandardServiceLabel } from '../types';
+import { PackingSlip, ShippingLabel, PackingSlipGroup, ProcessedOrder, AnalysisResult, NonStandardServiceLabel, DuplicateDetectionResult, DuplicateLabelGroup } from '../types';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -386,7 +386,13 @@ export const analyzePDF = async (
       orphanedSlips,
       nonStandardServiceLabels,
       totalPackingSlipsDetected,
-      totalShippingLabelsDetected
+      totalShippingLabelsDetected,
+      duplicateLabels: detectDuplicateShippingLabels(allPages.filter(p => !p.isPackingSlip).map(p => ({
+        pageNumber: p.pageNumber,
+        customerName: p.customerName,
+        postcode: p.postcode,
+        service: p.service,
+      }))),
     };
   } catch (error) {
     console.error('Error in analyzePDF:', error);
@@ -464,6 +470,41 @@ export const sequentialMatchPackingSlipsToLabels = (
   }
 
   return groups;
+};
+
+// A duplicate is only counted when BOTH the customer name and the postcode
+// match another label (same postcode with a different name is a normal order).
+export const detectDuplicateShippingLabels = (
+  labels: ShippingLabel[]
+): DuplicateDetectionResult => {
+  const usable = labels.filter(l => l.customerName && l.postcode);
+
+  const clusters: Array<{ name: string; postcode: string; pageNumbers: number[] }> = [];
+
+  for (const label of usable) {
+    const name = normalizeCustomerName(label.customerName!);
+    const postcode = normalizePostcode(label.postcode!);
+
+    const existing = clusters.find(c => c.name === name && c.postcode === postcode);
+    if (existing) {
+      existing.pageNumbers.push(label.pageNumber);
+    } else {
+      clusters.push({ name, postcode, pageNumbers: [label.pageNumber] });
+    }
+  }
+
+  const groups: DuplicateLabelGroup[] = clusters
+    .filter(c => c.pageNumbers.length > 1)
+    .map(c => ({
+      customerName: c.name,
+      postcode: c.postcode,
+      pageNumbers: [...c.pageNumbers].sort((a, b) => a - b),
+    }));
+
+  return {
+    groups,
+    totalDuplicatePages: groups.reduce((sum, g) => sum + g.pageNumbers.length, 0),
+  };
 };
 
 export const convertGroupsToOrders = (

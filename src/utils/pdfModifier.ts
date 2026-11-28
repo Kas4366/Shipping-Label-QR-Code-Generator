@@ -98,7 +98,7 @@ export const createEnhancedPDF = async (
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
   const [originalPdf, pdfJsDoc] = await Promise.all([
     PDFDocument.load(arrayBuffer),
-    pdfjsLib.getDocument({ data: arrayBuffer.slice() }).promise,
+    pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise,
   ]);
 
   const newPdf = await PDFDocument.create();

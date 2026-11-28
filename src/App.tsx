@@ -3,11 +3,12 @@ import { FileUpload } from './components/FileUpload';
 import { ProcessingSummary } from './components/ProcessingSummary';
 import { ProgressBar } from './components/ProgressBar';
 import { WarningDialog } from './components/WarningDialog';
-import { ProcessedOrder, ProcessingStatus, OrphanedPackingSlip, NonStandardServiceLabel } from './types';
+import { DuplicateWarningDialog } from './components/DuplicateWarningDialog';
+import { ProcessedOrder, ProcessingStatus, OrphanedPackingSlip, NonStandardServiceLabel, DuplicateLabelGroup } from './types';
 import { analyzePDF, convertGroupsToOrders } from './utils/pdfParser';
 import { createEnhancedPDF } from './utils/pdfModifier';
 import { downloadPDF } from './utils/fileDownload';
-import { Download, RefreshCw, AlertCircle, CheckCircle } from 'lucide-react';
+import { Download, RefreshCw, AlertCircle } from 'lucide-react';
 
 function App() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -18,6 +19,10 @@ function App() {
   const [totalShippingLabelsDetected, setTotalShippingLabelsDetected] = useState(0);
   const [showWarningDialog, setShowWarningDialog] = useState(false);
   const [userConfirmedWarning, setUserConfirmedWarning] = useState(false);
+  const [showDuplicateDialog, setShowDuplicateDialog] = useState(false);
+  const [duplicateConfirmed, setDuplicateConfirmed] = useState(false);
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateLabelGroup[]>([]);
+  const [totalDuplicatePages, setTotalDuplicatePages] = useState(0);
   const [enhancedPDF, setEnhancedPDF] = useState<Uint8Array | null>(null);
   const [processingStatus, setProcessingStatus] = useState<ProcessingStatus>({
     isProcessing: false,
@@ -31,6 +36,10 @@ function App() {
     setOrphanedSlips([]);
     setNonStandardServiceLabels([]);
     setEnhancedPDF(null);
+    setShowDuplicateDialog(false);
+    setDuplicateConfirmed(false);
+    setDuplicateGroups([]);
+    setTotalDuplicatePages(0);
     setProcessingStatus({
       isProcessing: true,
       currentStep: 'Analyzing PDF structure...',
@@ -40,7 +49,7 @@ function App() {
 
     try {
       console.log('Starting file analysis for:', file.name);
-      const { groups, orphanedSlips, nonStandardServiceLabels, totalPackingSlipsDetected, totalShippingLabelsDetected } = await analyzePDF(file);
+      const { groups, orphanedSlips, nonStandardServiceLabels, totalPackingSlipsDetected, totalShippingLabelsDetected, duplicateLabels } = await analyzePDF(file);
 
       console.log('Analysis complete:', { groups, orphanedSlips, nonStandardServiceLabels, totalPackingSlipsDetected, totalShippingLabelsDetected });
 
@@ -59,6 +68,12 @@ function App() {
       setTotalPackingSlipsDetected(totalPackingSlipsDetected);
       setTotalShippingLabelsDetected(totalShippingLabelsDetected);
       setUserConfirmedWarning(false);
+      setDuplicateGroups(duplicateLabels.groups);
+      setTotalDuplicatePages(duplicateLabels.totalDuplicatePages);
+
+      if (duplicateLabels.groups.length > 0) {
+        setShowDuplicateDialog(true);
+      }
 
       setProcessingStatus({
         isProcessing: false,
@@ -74,6 +89,10 @@ function App() {
       setNonStandardServiceLabels([]);
       setTotalPackingSlipsDetected(0);
       setTotalShippingLabelsDetected(0);
+      setDuplicateGroups([]);
+      setTotalDuplicatePages(0);
+      setShowDuplicateDialog(false);
+      setDuplicateConfirmed(false);
       setProcessingStatus({
         isProcessing: false,
         currentStep: '',
@@ -85,6 +104,11 @@ function App() {
 
   const handleGeneratePDF = async () => {
     if (!selectedFile || orders.length === 0) return;
+
+    if (duplicateGroups.length > 0 && !duplicateConfirmed) {
+      setShowDuplicateDialog(true);
+      return;
+    }
 
     if ((orphanedSlips.length > 0 || nonStandardServiceLabels.length > 0) && !userConfirmedWarning) {
       setShowWarningDialog(true);
@@ -136,6 +160,16 @@ function App() {
   };
 
 
+  const handleDuplicateCancel = () => {
+    setShowDuplicateDialog(false);
+    handleReset();
+  };
+
+  const handleDuplicateContinue = () => {
+    setShowDuplicateDialog(false);
+    setDuplicateConfirmed(true);
+  };
+
   const handleReset = () => {
     setSelectedFile(null);
     setOrders([]);
@@ -145,6 +179,10 @@ function App() {
     setTotalShippingLabelsDetected(0);
     setShowWarningDialog(false);
     setUserConfirmedWarning(false);
+    setShowDuplicateDialog(false);
+    setDuplicateConfirmed(false);
+    setDuplicateGroups([]);
+    setTotalDuplicatePages(0);
     setEnhancedPDF(null);
     setProcessingStatus({
       isProcessing: false,
@@ -219,6 +257,15 @@ function App() {
               totalShippingLabelsDetected={totalShippingLabelsDetected}
             />
           </>
+        )}
+
+        {showDuplicateDialog && (
+          <DuplicateWarningDialog
+            duplicateGroups={duplicateGroups}
+            totalDuplicatePages={totalDuplicatePages}
+            onCancel={handleDuplicateCancel}
+            onContinue={handleDuplicateContinue}
+          />
         )}
 
         {showWarningDialog && (
