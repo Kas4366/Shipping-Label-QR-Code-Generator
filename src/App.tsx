@@ -23,6 +23,7 @@ function App() {
   const [duplicateConfirmed, setDuplicateConfirmed] = useState(false);
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateLabelGroup[]>([]);
   const [totalDuplicatePages, setTotalDuplicatePages] = useState(0);
+  const [unreadablePostcodeLabelPages, setUnreadablePostcodeLabelPages] = useState<number[]>([]);
   const [enhancedPDF, setEnhancedPDF] = useState<Uint8Array | null>(null);
   const [processingStatus, setProcessingStatus] = useState<ProcessingStatus>({
     isProcessing: false,
@@ -40,6 +41,7 @@ function App() {
     setDuplicateConfirmed(false);
     setDuplicateGroups([]);
     setTotalDuplicatePages(0);
+    setUnreadablePostcodeLabelPages([]);
     setProcessingStatus({
       isProcessing: true,
       currentStep: 'Analyzing PDF structure...',
@@ -49,7 +51,7 @@ function App() {
 
     try {
       console.log('Starting file analysis for:', file.name);
-      const { groups, orphanedSlips, nonStandardServiceLabels, totalPackingSlipsDetected, totalShippingLabelsDetected, duplicateLabels } = await analyzePDF(file);
+      const { groups, orphanedSlips, nonStandardServiceLabels, totalPackingSlipsDetected, totalShippingLabelsDetected, duplicateLabels, unreadablePostcodeLabelPages } = await analyzePDF(file);
 
       console.log('Analysis complete:', { groups, orphanedSlips, nonStandardServiceLabels, totalPackingSlipsDetected, totalShippingLabelsDetected });
 
@@ -70,6 +72,7 @@ function App() {
       setUserConfirmedWarning(false);
       setDuplicateGroups(duplicateLabels.groups);
       setTotalDuplicatePages(duplicateLabels.totalDuplicatePages);
+      setUnreadablePostcodeLabelPages(unreadablePostcodeLabelPages);
 
       if (duplicateLabels.groups.length > 0) {
         setShowDuplicateDialog(true);
@@ -91,6 +94,7 @@ function App() {
       setTotalShippingLabelsDetected(0);
       setDuplicateGroups([]);
       setTotalDuplicatePages(0);
+      setUnreadablePostcodeLabelPages([]);
       setShowDuplicateDialog(false);
       setDuplicateConfirmed(false);
       setProcessingStatus({
@@ -183,6 +187,7 @@ function App() {
     setDuplicateConfirmed(false);
     setDuplicateGroups([]);
     setTotalDuplicatePages(0);
+    setUnreadablePostcodeLabelPages([]);
     setEnhancedPDF(null);
     setProcessingStatus({
       isProcessing: false,
@@ -255,6 +260,7 @@ function App() {
               nonStandardServiceLabels={nonStandardServiceLabels}
               totalPackingSlipsDetected={totalPackingSlipsDetected}
               totalShippingLabelsDetected={totalShippingLabelsDetected}
+              unreadablePostcodeLabelPages={unreadablePostcodeLabelPages}
             />
           </>
         )}

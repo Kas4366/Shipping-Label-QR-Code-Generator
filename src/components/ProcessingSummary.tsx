@@ -8,6 +8,7 @@ interface ProcessingSummaryProps {
   nonStandardServiceLabels?: NonStandardServiceLabel[];
   totalPackingSlipsDetected: number;
   totalShippingLabelsDetected: number;
+  unreadablePostcodeLabelPages?: number[];
 }
 
 export const ProcessingSummary: React.FC<ProcessingSummaryProps> = ({
@@ -15,7 +16,8 @@ export const ProcessingSummary: React.FC<ProcessingSummaryProps> = ({
   orphanedSlips = [],
   nonStandardServiceLabels = [],
   totalPackingSlipsDetected,
-  totalShippingLabelsDetected
+  totalShippingLabelsDetected,
+  unreadablePostcodeLabelPages = []
 }) => {
   const totalPackingSlipsMatched = orders.reduce(
     (sum, order) => sum + order.packingSlips.length,
@@ -52,6 +54,21 @@ export const ProcessingSummary: React.FC<ProcessingSummaryProps> = ({
           </div>
         </div>
       </div>
+
+      {unreadablePostcodeLabelPages.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-6">
+          <div className="flex items-start">
+            <AlertTriangle className="w-5 h-5 text-amber-600 mr-2 mt-0.5" />
+            <div>
+              <h3 className="font-semibold text-amber-900 mb-1">Postcode Check Incomplete</h3>
+              <p className="text-sm text-amber-800">
+                The postcode could not be read from the QR code or connected packing slip for page{unreadablePostcodeLabelPages.length > 1 ? 's' : ''}{' '}
+                {unreadablePostcodeLabelPages.join(', ')}. These label{unreadablePostcodeLabelPages.length > 1 ? 's were' : ' was'} not included in the repeated-postcode check.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mb-4">
         <div className="flex items-center mb-3">

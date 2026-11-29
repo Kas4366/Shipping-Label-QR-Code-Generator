@@ -45,6 +45,13 @@ export interface NonStandardServiceLabel {
   service: string;
 }
 
+export type PostcodeSource = 'QR code' | 'packing slip';
+
+export interface DuplicatePostcodePage {
+  pageNumber: number;
+  source: PostcodeSource;
+}
+
 export interface AnalysisResult {
   groups: PackingSlipGroup[];
   orphanedSlips: OrphanedPackingSlip[];
@@ -52,12 +59,12 @@ export interface AnalysisResult {
   totalPackingSlipsDetected: number;
   totalShippingLabelsDetected: number;
   duplicateLabels: DuplicateDetectionResult;
+  unreadablePostcodeLabelPages: number[];
 }
 
 export interface DuplicateLabelGroup {
-  customerName: string;
   postcode: string;
-  pageNumbers: number[];
+  pages: DuplicatePostcodePage[];
 }
 
 export interface DuplicateDetectionResult {

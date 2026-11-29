@@ -1,15 +1,14 @@
 import jsQR from 'jsqr';
 import * as pdfjsLib from 'pdfjs-dist';
 
-export const detectQRCode = async (page: pdfjsLib.PDFPageProxy): Promise<boolean> => {
+export const readQRCodeData = async (page: pdfjsLib.PDFPageProxy): Promise<string | null> => {
   try {
-    const viewport = page.getViewport({ scale: 2.0 });
+    const viewport = page.getViewport({ scale: 3.0 });
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
 
     if (!context) {
-      console.error('Could not get canvas context');
-      return false;
+      return null;
     }
 
     canvas.width = viewport.width;
@@ -17,25 +16,24 @@ export const detectQRCode = async (page: pdfjsLib.PDFPageProxy): Promise<boolean
 
     await page.render({
       canvasContext: context,
-      viewport: viewport,
-      canvas: canvas,
+      viewport,
+      canvas,
     }).promise;
 
     const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
     const code = jsQR(imageData.data, imageData.width, imageData.height, {
-      inversionAttempts: 'dontInvert',
+      inversionAttempts: 'attemptBoth',
     });
 
-    if (code) {
-      console.log('QR code detected:', code.data);
-      return true;
-    }
-
-    return false;
+    return code?.data ?? null;
   } catch (error) {
-    console.error('Error detecting QR code:', error);
-    return false;
+    console.error('Error reading QR code:', error);
+    return null;
   }
+};
+
+export const detectQRCode = async (page: pdfjsLib.PDFPageProxy): Promise<boolean> => {
+  return (await readQRCodeData(page)) !== null;
 };
 
 export const detectRoyalMailLogo = (text: string): boolean => {

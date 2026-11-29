@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { PackingSlip, ShippingLabel, PackingSlipGroup, ProcessedOrder, AnalysisResult, NonStandardServiceLabel, DuplicateDetectionResult, DuplicateLabelGroup } from '../types';
+import { PackingSlip, ShippingLabel, PackingSlipGroup, ProcessedOrder, AnalysisResult, NonStandardServiceLabel, DuplicateDetectionResult, DuplicateLabelGroup, PostcodeSource } from '../types';
+import { readQRCodeData } from './qrDetector';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -7,14 +8,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 export const extractTextFromPage = async (
   page: pdfjsLib.PDFPageProxy
 ): Promise<string> => {
-  const textContent = await page.getTextContent({ includeMarkedContent: true } as any);
+  const textContent = await page.getTextContent({ includeMarkedContent: true });
 
-  const items = textContent.items as any[];
+  const items = textContent.items;
 
   const textItems: Array<{ str: string; y: number; x: number }> = [];
 
   for (const item of items) {
-    if (item.str && item.str.trim().length > 0) {
+    if ('str' in item && 'transform' in item && item.str.trim().length > 0) {
       textItems.push({
         str: item.str,
         y: item.transform[5],
@@ -73,11 +74,16 @@ export const extractServiceFromOperatorList = async (
       ) {
         // Only collect text rendered at a large font size (service class heading)
         if (currentFontSize >= 18) {
-          const glyphs: any[] = fn === OPS.showSpacedText ? args[0] : args[0];
+          const glyphs: unknown = args[0];
           let str = '';
           if (Array.isArray(glyphs)) {
             for (const glyph of glyphs) {
-              if (glyph && typeof glyph === 'object' && glyph.unicode) {
+              if (
+                glyph &&
+                typeof glyph === 'object' &&
+                'unicode' in glyph &&
+                typeof glyph.unicode === 'string'
+              ) {
                 str += glyph.unicode;
               } else if (typeof glyph === 'string') {
                 str += glyph;
@@ -142,14 +148,14 @@ export const extractShippingService = (text: string): string | null => {
 };
 
 export const extractOrderNumber = (text: string): string | null => {
-  const orderMatch = text.match(/Order\s*#:\s*(#?[\w\-]+)/i);
+  const orderMatch = text.match(/Order\s*#:\s*(#?[\w-]+)/i);
   return orderMatch ? orderMatch[1] : null;
 };
 
 export const extractCustomerNameFromPackingSlip = (text: string): string | null => {
   // Try to extract name after "Order #:" line
   // Pattern: Shipping address: Order #: [number] \n [Name] Date:
-  const afterOrderMatch = text.match(/Order\s*#:\s*[#\w\-]+\s+(.+?)\s+Date:/i);
+  const afterOrderMatch = text.match(/Order\s*#:\s*[#\w-]+\s+(.+?)\s+Date:/i);
   if (afterOrderMatch) {
     const rawName = afterOrderMatch[1].trim();
     // Check if it looks like a name (not a date or other info)
@@ -207,8 +213,8 @@ export const extractCustomerNameFromShippingLabel = (text: string): string | nul
 
   // Skip common header lines like product codes, Royal Mail text, etc.
   const skipPatterns = [
-    /^\d+[,]\s*[A-Z0-9\-]+$/i, // Product codes like "1,BCBC-6018-Q10"
-    /^\d+[,]\s*[A-Z0-9\-]+\s*\([^)]+\)$/i, // Product codes with parentheses like "1,MBMB-151-Q1 (116)"
+    /^\d+[,]\s*[A-Z0-9-]$/i, // Product codes like "1,BCBC-6018-Q10"
+    /^\d+[,]\s*[A-Z0-9-]\s*\([^)]+\)$/i, // Product codes with parentheses like "1,MBMB-151-Q1 (116)"
     /^2nd\s+class/i,
     /^royal\s+mail/i,
     /^delivered\s+by/i,
@@ -236,7 +242,7 @@ export const extractCustomerNameFromShippingLabel = (text: string): string | nul
     if (words.length >= 2 && words.length <= 5) {
       // Check if it has letters and looks like a name (not just numbers/codes)
       const hasLetters = /[a-zA-Z]/.test(line);
-      const notAllCaps = !/^[A-Z0-9\s\-]+$/.test(line) || words.length >= 3;
+      const notAllCaps = !/^[A-Z0-9\s-]+$/.test(line) || words.length >= 3;
 
       // Check if next line looks like an address (starts with number or flat/unit)
       const nextLine = i + 1 < lines.length ? lines[i + 1] : '';
@@ -318,6 +324,7 @@ export const analyzePDF = async (
       customerName: string | null;
       postcode: string | null;
       service: string | null;
+      qrPostcode: string | null;
     }> = [];
 
     // First pass: classify all pages
@@ -335,9 +342,11 @@ export const analyzePDF = async (
         const orderNumber = extractOrderNumber(text);
         const customerName = extractCustomerNameFromPackingSlip(text);
         console.log(`Page ${i}: Packing slip detected, order: ${orderNumber}, customer: ${customerName}, postcode: ${postcode}`);
-        allPages.push({ pageNumber: i, isPackingSlip: true, orderNumber, customerName, postcode, service: null });
+        allPages.push({ pageNumber: i, isPackingSlip: true, orderNumber, customerName, postcode, service: null, qrPostcode: null });
       } else {
         const customerName = extractCustomerNameFromShippingLabel(text);
+        const qrData = await readQRCodeData(page);
+        const qrPostcode = qrData ? extractPostcode(qrData) : null;
         let service = extractShippingService(text);
 
         // Text extraction often misses service class on Royal Mail OBA labels because
@@ -346,8 +355,8 @@ export const analyzePDF = async (
           service = await extractServiceFromOperatorList(page);
         }
 
-        console.log(`Page ${i}: Shipping label, customer: ${customerName}, postcode: ${postcode}, service: ${service}`);
-        allPages.push({ pageNumber: i, isPackingSlip: false, orderNumber: null, customerName, postcode, service });
+        console.log(`Page ${i}: Shipping label, QR postcode: ${qrPostcode}, text postcode: ${postcode}, service: ${service}`);
+        allPages.push({ pageNumber: i, isPackingSlip: false, orderNumber: null, customerName, postcode, service, qrPostcode });
       }
     }
 
@@ -381,18 +390,61 @@ export const analyzePDF = async (
 
     console.log(`Found ${orphanedSlips.length} orphaned slips and ${nonStandardServiceLabels.length} non-standard service labels`);
 
+    const postcodeRecords: Array<{
+      pageNumber: number;
+      postcode: string;
+      source: PostcodeSource;
+    }> = [];
+    const checkedLabelPages = new Set<number>();
+    const pageByNumber = new Map(allPages.map(page => [page.pageNumber, page]));
+
+    for (const group of groups) {
+      const shippingLabel = group.shippingLabel;
+      if (!shippingLabel) continue;
+
+      const labelPage = pageByNumber.get(shippingLabel.pageNumber);
+      const qrPostcode = labelPage?.qrPostcode ?? null;
+      const packingSlipPostcode = group.packingSlips.find(slip => slip.postcode)?.postcode ?? null;
+      const postcode = qrPostcode ?? packingSlipPostcode;
+      const source: PostcodeSource | null = qrPostcode ? 'QR code' : packingSlipPostcode ? 'packing slip' : null;
+
+      checkedLabelPages.add(shippingLabel.pageNumber);
+      if (postcode && source) {
+        postcodeRecords.push({
+          pageNumber: shippingLabel.pageNumber,
+          postcode,
+          source,
+        });
+      }
+    }
+
+    for (const page of allPages) {
+      if (!page.isPackingSlip && !checkedLabelPages.has(page.pageNumber) && page.qrPostcode) {
+        postcodeRecords.push({
+          pageNumber: page.pageNumber,
+          postcode: page.qrPostcode,
+          source: 'QR code',
+        });
+        checkedLabelPages.add(page.pageNumber);
+      }
+    }
+
+    const unreadablePostcodeLabelPages = allPages
+      .filter(page => !page.isPackingSlip && !checkedLabelPages.has(page.pageNumber))
+      .map(page => page.pageNumber);
+
+    const duplicateLabels = detectDuplicatePostcodes(postcodeRecords);
+
+    console.log(`Found ${orphanedSlips.length} orphaned slips, ${nonStandardServiceLabels.length} non-standard service labels, ${duplicateLabels.totalDuplicatePages} repeated-postcode label pages`);
+
     return {
       groups,
       orphanedSlips,
       nonStandardServiceLabels,
       totalPackingSlipsDetected,
       totalShippingLabelsDetected,
-      duplicateLabels: detectDuplicateShippingLabels(allPages.filter(p => !p.isPackingSlip).map(p => ({
-        pageNumber: p.pageNumber,
-        customerName: p.customerName,
-        postcode: p.postcode,
-        service: p.service,
-      }))),
+      duplicateLabels,
+      unreadablePostcodeLabelPages,
     };
   } catch (error) {
     console.error('Error in analyzePDF:', error);
@@ -472,38 +524,45 @@ export const sequentialMatchPackingSlipsToLabels = (
   return groups;
 };
 
-// A duplicate is only counted when BOTH the customer name and the postcode
-// match another label (same postcode with a different name is a normal order).
-export const detectDuplicateShippingLabels = (
-  labels: ShippingLabel[]
+export const detectDuplicatePostcodes = (
+  records: Array<{
+    pageNumber: number;
+    postcode: string;
+    source: PostcodeSource;
+  }>
 ): DuplicateDetectionResult => {
-  const usable = labels.filter(l => l.customerName && l.postcode);
+  const postcodeGroups = new Map<string, DuplicateLabelGroup>();
 
-  const clusters: Array<{ name: string; postcode: string; pageNumbers: number[] }> = [];
+  for (const record of records) {
+    const key = record.postcode.replace(/\s+/g, '').toUpperCase();
+    const existing = postcodeGroups.get(key);
 
-  for (const label of usable) {
-    const name = normalizeCustomerName(label.customerName!);
-    const postcode = normalizePostcode(label.postcode!);
-
-    const existing = clusters.find(c => c.name === name && c.postcode === postcode);
     if (existing) {
-      existing.pageNumbers.push(label.pageNumber);
+      existing.pages.push({
+        pageNumber: record.pageNumber,
+        source: record.source,
+      });
     } else {
-      clusters.push({ name, postcode, pageNumbers: [label.pageNumber] });
+      postcodeGroups.set(key, {
+        postcode: normalizePostcode(record.postcode),
+        pages: [{
+          pageNumber: record.pageNumber,
+          source: record.source,
+        }],
+      });
     }
   }
 
-  const groups: DuplicateLabelGroup[] = clusters
-    .filter(c => c.pageNumbers.length > 1)
-    .map(c => ({
-      customerName: c.name,
-      postcode: c.postcode,
-      pageNumbers: [...c.pageNumbers].sort((a, b) => a - b),
+  const groups = [...postcodeGroups.values()]
+    .filter(group => group.pages.length > 1)
+    .map(group => ({
+      ...group,
+      pages: [...group.pages].sort((a, b) => a.pageNumber - b.pageNumber),
     }));
 
   return {
     groups,
-    totalDuplicatePages: groups.reduce((sum, g) => sum + g.pageNumbers.length, 0),
+    totalDuplicatePages: groups.reduce((sum, group) => sum + group.pages.length, 0),
   };
 };
 
